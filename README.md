@@ -133,9 +133,9 @@ Each run is also recorded in `data\processed\update_history.txt`.
    [Updating the outreach file](#updating-the-outreach-file)).
 3. **Community organizations, whenever you have time**: open
    `data\processed\community_orgs\cbos_to_check.xlsx` in Excel (see
-   [Reviewing community organizations](#reviewing-community-organizations)). OpenStreetMap
-   entries nobody has updated in 2+ years; check whether each still operates, then make
-   the changes in `cbos_edits.xlsx` (same folder).
+   [Reviewing community organizations](#reviewing-community-organizations)). Record what you
+   find in its `status` / `verified_by` / `verified_date` / `notes` columns; type corrections
+   (address, phone ...) into `cbos_edits.xlsx` (same folder).
 4. **Only when you change something on purpose**: the CBO list, a reference layer, a planning
    area or the code. Edit, then run the Monthly update (or see [Updating the site](#updating-the-site)).
 
@@ -295,20 +295,47 @@ Where every dataset comes from, and where to edit it, is in `DATA_SOURCES.md`.
 
 ### Reviewing community organizations
 
-OpenStreetMap is often wrong or out of date (a building named "33", a food bank that closed).
-Script 09 writes two files to `data\processed\community_orgs\`, each with one job:
+No source is right on its own: OpenStreetMap goes out of date (a food bank that closed), the
+IRS only keeps a mailing address (often a treasurer's home or an accountant), and the FIRM list
+was researched once. Script 09 matches the three and writes two files to
+`data\processed\community_orgs\`, each with one job:
 
 | File | What it is for |
 |---|---|
-| **`cbos_to_check.xlsx`** | **Suggestions only.** The rows worth checking, oldest first: OpenStreetMap entries nobody has updated in 2 years or more, and FIRM-list addresses that could not be placed. Each row has an OpenStreetMap link and a Google search link. It is locked and rewritten on every run, so don't type in it. |
-| **`cbos_edits.xlsx`** | **Where you edit**, and the full reference list of every organization. Your edits are read back and kept on every run, including the monthly update. |
+| **`cbos_to_check.xlsx`** | **Where you verify.** Sheets: *CBOs - all* (citywide), *CBOs - priority ZIPs*, *RCOs - all*, *RCOs - priority ZIPs* (one row per RCO per ZIP), and *to check* (read-only suggestions). Fill in `status`, `verified_by`, `verified_date` and `notes` on any sheet: they are read back and kept on every run, and copied to the other sheet the same organization is on. |
+| **`cbos_edits.xlsx`** | **Where you correct**, and the full reference list of every organization. Your corrections are read back and kept on every run, including the monthly update. |
 
-1. Open `cbos_to_check.xlsx` and check each row (the links, the website, a phone call).
-2. Open `cbos_edits.xlsx`, find the same `id` (Ctrl+F) and fill in:
+What the CBO sheets tell you about each organization:
+
+- `source_note`, `on_contact_list`, `in_osm`, `in_irs`: which sources have it, e.g.
+  "OpenStreetMap only: no IRS record found", "IRS only: not in OpenStreetMap",
+  "Contact list only: not in IRS or OpenStreetMap - verify".
+- `irs_status`, `irs_last_filed`, `propublica`: whether it still files with the IRS
+  ("Active: filed for 2025", "No IRS return since 2021", "Revoked ...", or "Church /
+  religious: not required to file"), with a link to its 990 filings.
+- `address` (where the map puts it), `irs_address` (the IRS mailing address),
+  `irs_address_type` (from City property records: a home, PO box, an address shared by many
+  organizations, or a commercial / institutional property), `address_check` (same or
+  different) and `google_maps` (opens the place in Google Maps to compare).
+- `activities`: community programs found on its website (food pantry, after-school, ESL ...).
+- `on_map` / `map_status`: whether it is on the map, and if not, why. **Candidates** are not
+  on the map until someone verifies them: places of worship with no programs found on their
+  website, IRS-only organizations whose IRS address is a home / PO box / accountant, and
+  religious organizations found only in IRS records.
+
+1. Open `cbos_to_check.xlsx` and check organizations (the links, the website, a phone call).
+   Filter by `zip` or `priority_zip`, or start with the *to check* sheet.
+2. In the same row fill in `status`:
+   - **Verified**: it operates at that address. A candidate then goes on the map (an
+     IRS-only organization whose only address is a home needs a site address first: step 3).
+   - **Closed**, **Doesn't exist**, **Not a CBO**: taken off the map.
+   - **Needs update**, **Moved**: flagged until you make the correction in step 3.
+   - `verified_by`, `verified_date`, `notes`: who, when, and anything else.
+3. For corrections open `cbos_edits.xlsx`, find the same `id` (Ctrl+F) and fill in:
    - `decision`: **remove** (closed or not a community organization: off the map) or **keep**
      (on the map, even if a filter left it out). Leave it blank to let the script decide.
-   - `checked`: the date you confirmed it, e.g. 2026-11-12. The row then drops off
-     `cbos_to_check.xlsx` and is no longer orange.
+   - `checked`: the date you confirmed it, e.g. 2026-11-12. The row then drops off the
+     *to check* sheet and is no longer orange.
    - `notes`: anything, e.g. "food pantry closed 2025, called 11/12".
    - Corrections: type over `name`, `address`, `phone`, `email`, `website`, `contact_name`,
      `lat`/`lon` (moves the pin).
@@ -319,14 +346,18 @@ Script 09 writes two files to `data\processed\community_orgs\`, each with one jo
      per type.
    - Every cell you change turns **blue** as soon as you type it (and stays blue on later
      runs), so you can always see what was changed by hand.
-3. Save and close both files (script 09 stops and says so if `cbos_edits.xlsx` is open), then
+4. Save and close both files (script 09 stops and says so if either is open), then
    run `python scripts\09_community_orgs.py`, or wait for the monthly update.
 
-Don't change the `id` column in `cbos_edits.xlsx`: it is how your edits find their row again.
-Leave its hidden `_generated` sheet alone (it is what the script wrote, so it can tell your
-edits apart). To add an organization that isn't there at all, add it to the FIRM list,
-`data\raw\north_philly_cbos_contacts.csv`. Keep a copy of `cbos_edits.xlsx` if you put a lot
-of work into it: it is outside git.
+Don't change the `id` column in either file: it is how your entries find their row again.
+Leave the hidden `_generated` and `_last` sheets alone (they are what the script wrote, so it
+can tell your entries apart). To add an organization that isn't there at all, add it to the
+FIRM list, `data\raw\north_philly_cbos_contacts.csv`. Keep a copy of both workbooks if you put
+a lot of work into them: they are outside git.
+
+Script 09 downloads the IRS files into `data\raw\irs\` again when they are over 25 days old,
+and keeps each website's check in `website_checks.json` for a year (the first run checks
+every website, which takes a while; later runs only the new or expired ones).
 
 ### Pulling newer City and Census data
 
@@ -542,15 +573,23 @@ is private and only ever loaded on the user's own computer (decided
   demographics plus the NAC's coordinator and contact) and NAC office points.
   Files: `docs/data/NeighborhoodAdvisoryCommittees.geojson` and
   `docs/data/NAC_Offices.geojson`.
-- **Community Organizations** (off by default): the FIRM CBO list
-  (`data/raw/north_philly_cbos_contacts.csv`) plus community centers, food
-  pantries and service organizations found in OpenStreetMap, limited to the
-  8 priority ZIP codes. Colored by type (a split dot = more than one type; a dark
-  outline = on the FIRM list); click one for its contact details. Homes,
-  shelters, nursing homes, recovery residences, unions and fraternities are
-  left out. Each organization's type is one of the standard categories below;
-  the popup also shows what the source called it. Corrections go in
-  `data/processed/community_orgs/cbos_edits.xlsx` (see
+- **Community Organizations** (off by default): citywide, from three sources matched
+  into one list: the FIRM CBO list (`data/raw/north_philly_cbos_contacts.csv`),
+  OpenStreetMap (community centers, food pantries, service organizations, and places
+  of worship whose website lists community programs) and IRS-registered nonprofits
+  (the IRS exempt-organization file). Shows Temple's 8 priority ZIP codes first; under
+  the layer, **Show organizations in** switches to all of Philadelphia, chosen ZIP
+  codes, council or police districts, PSAs, wards, NAC areas, RCOs or planning
+  polygons, and the type boxes and "Verified by FIRM only" narrow it further.
+  **Download list (CSV)** saves exactly what is shown, with contacts, IRS details and a
+  Google Maps link per organization. Colored by type (a split dot = more than one type;
+  a dark outline = on the FIRM list; plain dots when over 1,500 are shown). The popup
+  has the website, programs found on it, address, contacts, IRS 501(c) type, EIN, last
+  IRS return with a link to its 990 filings, sources, whether FIRM has verified it, and
+  a Google Maps link. Homes, shelters, nursing homes, recovery residences, unions and
+  fraternities are left out, and an IRS-only organization is only mapped when its IRS
+  address is not a home, PO box or accountant's office (City property records).
+  Verification goes in `cbos_to_check.xlsx`, corrections in `cbos_edits.xlsx` (see
   [Reviewing community organizations](#reviewing-community-organizations)).
   File: `docs/data/cbos.geojson`.
 - **Registered Community Organizations** (off by default): City RCO boundaries
