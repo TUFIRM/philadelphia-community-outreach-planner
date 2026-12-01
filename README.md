@@ -580,12 +580,14 @@ is private and only ever loaded on the user's own computer (decided
   (the IRS exempt-organization file). Shows Temple's 8 priority ZIP codes first; under
   the layer, **Show organizations in** switches to all of Philadelphia, chosen ZIP
   codes, council or police districts, PSAs, wards, NAC areas, RCOs or planning
-  polygons, and the type boxes and "Verified by FIRM only" narrow it further.
-  **Download list (CSV)** saves exactly what is shown, with contacts, IRS details and a
-  Google Maps link per organization. Colored by type (a split dot = more than one type;
-  a dark outline = on the FIRM list; plain dots when over 1,500 are shown). The popup
+  polygons, and the type boxes and "Verified only" narrow it further. Click
+  **N organizations match** to list them (searchable by name, type, program or address);
+  click one to zoom to it and open its popup. **Download list (CSV)** saves exactly what
+  is shown, with contacts, IRS details and a Google Maps link per organization. Colored
+  by type (a split dot = more than one type; a dark outline = verified, i.e. status
+  Verified in `cbos_to_check.xlsx`; plain dots when over 1,500 are shown). The popup
   has the website, programs found on it, address, contacts, IRS 501(c) type, EIN, last
-  IRS return with a link to its 990 filings, sources, whether FIRM has verified it, and
+  IRS return with a link to its 990 filings, sources, whether it has been verified, and
   a Google Maps link. Homes, shelters, nursing homes, recovery residences, unions and
   fraternities are left out, and an IRS-only organization is only mapped when its IRS
   address is not a home, PO box or accountant's office (City property records).

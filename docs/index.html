@@ -227,7 +227,13 @@
   .fp-list label { display: flex; gap: 6px; align-items: baseline; padding: 1px 0; cursor: pointer; }
   .fp-list label[hidden] { display: none; }
   .cbo-pin { display: block; width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid #fff; box-shadow: 0 0 0 0.5px rgba(0,0,0,.45); }
-  .cbo-pin.firm { border: 2.5px solid #1F2933; box-shadow: none; }
+  .cbo-pin.verified { border: 2.5px solid #1F2933; box-shadow: none; }
+  .cbo-list { max-height: 280px; overflow-y: auto; border: 1px solid var(--line, #D9DEE7); border-radius: 6px; }
+  .cbo-list button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line, #E6E9EF);
+    padding: 6px 8px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--ink, #1F2933); }
+  .cbo-list button:hover, .cbo-list button:focus-visible { background: #F2F4F8; }
+  .cbo-list button span { display: block; color: #505B6E; font-size: 11.5px; }
+  .cbo-list button[hidden] { display: none; }
   .cbo-filter { margin-top: 8px; display: grid; gap: 6px; }
   .cbo-types label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
   .cbo-types input { margin: 0; }
@@ -506,20 +512,20 @@ function cboFill(f) {
 }
 let cboCanvas = null;
 function cboMarker(f, ll) {
-  const firm = (f.properties || {}).source === 'FIRM list';
+  const verified = !!tidy((f.properties || {}).verified);   // a person confirmed it (status Verified in cbos_to_check.xlsx)
   if (state.cboShown > CBO_PIN_LIMIT) {   // thousands of HTML pins are slow: plain dots on a canvas instead
     cboCanvas = cboCanvas || L.canvas({ pane: 'pointsPane' });
-    return L.circleMarker(ll, { renderer: cboCanvas, pane: 'pointsPane', radius: 5, weight: firm ? 2.5 : 1,
-      color: firm ? '#1F2933' : '#fff', fillColor: CBO_COLOR[cboCats(f)[0]] || '#7F7F7F', fillOpacity: 1, pmIgnore: true, snapIgnore: true });
+    return L.circleMarker(ll, { renderer: cboCanvas, pane: 'pointsPane', radius: 5, weight: verified ? 2.5 : 1,
+      color: verified ? '#1F2933' : '#fff', fillColor: CBO_COLOR[cboCats(f)[0]] || '#7F7F7F', fillOpacity: 1, pmIgnore: true, snapIgnore: true });
   }
   return L.marker(ll, { pane: 'pointsPane', pmIgnore: true, snapIgnore: true, keyboard: false,
     icon: L.divIcon({ className: '', iconSize: [14, 14], iconAnchor: [7, 7],
-      html: `<span class="cbo-pin${firm ? ' firm' : ''}" style="background:${cboFill(f)}"></span>` }) });
+      html: `<span class="cbo-pin${verified ? ' verified' : ''}" style="background:${cboFill(f)}"></span>` }) });
 }
 function cboLegendHtml() {
   return `<div class="poi-legend">
     <span><i style="background:linear-gradient(90deg, #D55E00 50%, #7A5195 50%)"></i>Split colors = more than one type${state.cboShown > CBO_PIN_LIMIT ? ' (when fewer are shown)' : ''}</span>
-    <span><i style="background:#fff;box-shadow:0 0 0 2px #1F2933 inset"></i>Dark outline = on the FIRM contact list</span></div>`;
+    <span><i style="background:#fff;box-shadow:0 0 0 2px #1F2933 inset"></i>Dark outline = verified</span></div>`;
 }
 
 /* ---------- community organizations: geography / type filter and CSV download ---------- */
@@ -593,9 +599,33 @@ function cboFilterHtml(s, e) {
   return `<div class="cbo-filter">
     <label class="inline">Show organizations in <select class="small" data-act="cbo-geo">${geos}</select></label>${picks}
     <div class="poi-legend cbo-types">${CBO_TYPES.map(t => `<label><input type="checkbox" data-act="cbo-type" value="${esc(t)}" ${F.types.has(t) ? 'checked' : ''}><i style="background:${CBO_COLOR[t] || '#7F7F7F'}"></i>${esc(t)}</label>`).join('')}</div>
-    <label class="inline"><input type="checkbox" data-act="cbo-verified" ${F.verifiedOnly ? 'checked' : ''}> Verified by FIRM only</label>
-    <div class="row controls"><span><strong>${state.cboShown.toLocaleString()}</strong> organizations match</span>
-      <button class="btn quiet small" data-act="cbo-download" ${state.cboShown ? '' : 'disabled'}>Download list (CSV)</button></div></div>`;
+    <label class="inline"><input type="checkbox" data-act="cbo-verified" ${F.verifiedOnly ? 'checked' : ''}> Verified only</label>
+    <div class="row controls"><button class="linkish" data-act="cbo-list" aria-expanded="${state.cboListOpen}" title="List the organizations shown" ${state.cboShown ? '' : 'disabled'}><strong>${
+      state.cboShown.toLocaleString()}</strong> organizations match ${state.cboListOpen ? '▴' : '▾'}</button>
+      <button class="btn quiet small" data-act="cbo-download" ${state.cboShown ? '' : 'disabled'}>Download list (CSV)</button></div>
+    ${state.cboListOpen && state.cboShown ? cboListHtml(e) : ''}</div>`;
+}
+
+/** Preview of the organizations that pass the filter: click one to go to it on the map. */
+function cboListHtml(e) {
+  const rows = e.fc.features.map((f, i) => ({ f, i })).filter(({ f }) => f._cboOk !== false && !(e.hidden && e.hidden.has(f)))
+    .sort((a, b) => tidy(a.f.properties.name).localeCompare(tidy(b.f.properties.name)));
+  const q = state.cboListQuery.toLowerCase();
+  return `<input type="search" class="small" data-act="cbo-list-search" placeholder="Search ${rows.length.toLocaleString()} organizations…" value="${esc(state.cboListQuery)}">
+    <div class="cbo-list">${rows.map(({ f, i }) => {
+      const p = f.properties || {}, text = `${tidy(p.name)} ${tidy(p.type)} ${tidy(p.activities)} ${tidy(p.address)}`.toLowerCase();
+      return `<button data-act="cbo-go" data-i="${i}" data-text="${esc(text)}"${q && !text.includes(q) ? ' hidden' : ''}>${tidy(p.verified) ? '&#10003; ' : ''}${esc(tidy(p.name))}<span>${
+        esc([tidy(p.type), tidy(p.address)].filter(Boolean).join(' · '))}</span></button>`;
+    }).join('')}</div>`;
+}
+/** Zoom to one organization and open its popup. */
+function cboGoTo(i) {
+  const e = state.layers.cbos, f = e && e.fc.features[i];
+  if (!f) return;
+  if (!e.visible) { e.visible = true; e.leaflet.addTo(map); }
+  const [lon, lat] = f.geometry.coordinates;
+  map.setView([lat, lon], Math.max(map.getZoom(), 16));
+  e.leaflet.eachLayer(l => { if (l.feature === f) l.openPopup(); });
 }
 
 /** Download the organizations that pass the filter, with their contacts and IRS details, as a CSV for Excel. */
@@ -653,8 +683,8 @@ function orgContactHtml(p, kind) {
     kind === 'cbo' && tidy(p.ein) && grey(`IRS ${esc(tidy(p.irs_type) || 'tax-exempt')} · EIN ${esc(tidy(p.ein).replace(/^(\d{2})(\d{7})$/, '$1-$2'))}${
       tidy(p.irs_activity) ? ` · ${esc(tidy(p.irs_activity))}` : ''}${tidy(p.irs_status) ? `<br>${esc(tidy(p.irs_status))}` : ''} · <a href="https://projects.propublica.org/nonprofits/organizations/${
       esc(String(Number(tidy(p.ein))))}" target="_blank" rel="noopener">990 filings</a>`),
-    kind === 'cbo' && (tidy(p.verified) ? `<span style="color:#0B6E4F;font-weight:600">&#10003; Verified by FIRM${/^\d{4}-/.test(tidy(p.verified)) ? ` ${esc(tidy(p.verified))}` : ''}</span>`
-      : grey('Not yet verified by FIRM')),
+    kind === 'cbo' && (tidy(p.verified) ? `<span style="color:#0B6E4F;font-weight:600">&#10003; Verified${/^\d{4}-/.test(tidy(p.verified)) ? ` ${esc(tidy(p.verified))}` : ''}</span>`
+      : grey('Not yet verified')),
     kind === 'cbo' && tidy(p.sources) && grey(`Sources: ${esc(tidy(p.sources))}`),
     kind === 'cbo' && `<a href="${esc(cboGoogleLink(p))}" target="_blank" rel="noopener">Open in Google Maps</a>`,
   ];
@@ -3162,11 +3192,15 @@ state.pickerOpen = null; state.pickerQuery = '';
 // Community Organizations filter: geography (priority ZIPs first), ticked areas, types, verified only
 state.cboFilter = { geo: 'priority', picks: new Set(), types: new Set(CBO_TYPES), verifiedOnly: false, q: '' };
 state.cboShown = 0;
+state.cboListOpen = false; state.cboListQuery = '';   // the place list under "N organizations match"
 function featureCountHtml(s, e) {
   const n = e.fc.features.length;
   const shown = e.fc.features.filter(f => !(e.hidden && e.hidden.has(f)) && (!s.featureFilter || s.featureFilter(f, e))).length;
-  return `<button class="linkish" data-act="pick" aria-expanded="${state.pickerOpen === s.key}" title="List the features and choose which to show">${
-    shown < n ? `<strong>${shown.toLocaleString()}</strong> of ${n.toLocaleString()} features shown` : `<strong>${n.toLocaleString()}</strong> features`}</button>`;
+  const label = s.key === 'cbos'   // the layer opens filtered to the priority ZIPs: say so, so nothing looks missing
+    ? (state.cboFilter.geo === 'city' ? `<strong>${shown.toLocaleString()}</strong> shown citywide${shown < n ? ` (of ${n.toLocaleString()})` : ''}`
+      : `<strong>${shown.toLocaleString()}</strong> shown in ${esc(cboFilterLabel())} · ${n.toLocaleString()} citywide`)
+    : shown < n ? `<strong>${shown.toLocaleString()}</strong> of ${n.toLocaleString()} features shown` : `<strong>${n.toLocaleString()}</strong> features`;
+  return `<button class="linkish" data-act="pick" aria-expanded="${state.pickerOpen === s.key}" title="List the features and choose which to show">${label}</button>`;
 }
 function featurePickerHtml(s, e) {
   const rows = e.fc.features.map((f, i) => ({ i, name: labelOf(s, f, e.labelField) || `Feature ${i + 1}`, f }))
@@ -3221,6 +3255,13 @@ $('#slots').addEventListener('click', e => {
   if (!btn || btn.type === 'checkbox' || btn.tagName === 'SELECT') return;
   const key = btn.closest('.slot').dataset.key, slot = SLOTS.find(s => s.key === key);
   if (btn.dataset.act === 'cbo-download') downloadCbos();
+  if (btn.dataset.act === 'cbo-list') {
+    state.cboListOpen = !state.cboListOpen; state.cboListQuery = '';
+    renderSlots();
+    const box = $('.slot[data-key="cbos"] [data-act="cbo-list-search"]');
+    if (box) box.focus();
+  }
+  if (btn.dataset.act === 'cbo-go') cboGoTo(+btn.dataset.i);
   if (btn.dataset.act === 'cbo-clear') { state.cboFilter.picks.clear(); applyCboFilter(); }
   if (btn.dataset.act === 'zoom') fitTo([state.layers[key] && state.layers[key].leaflet]);
   if (btn.dataset.act === 'style') openSlotStyle(slot, btn);
@@ -3243,6 +3284,13 @@ $('#slots').addEventListener('click', e => {
   }
 });
 $('#slots').addEventListener('input', e => {
+  const list = e.target.closest('[data-act="cbo-list-search"]');
+  if (list) {
+    state.cboListQuery = list.value;
+    const q = list.value.trim().toLowerCase();
+    list.parentElement.querySelectorAll('.cbo-list button').forEach(b => { b.hidden = !!q && !b.dataset.text.includes(q); });
+    return;
+  }
   const cbo = e.target.closest('[data-act="cbo-search"]');
   if (cbo) {
     state.cboFilter.q = cbo.value;
