@@ -47,6 +47,7 @@ Run from the repo root (close both workbooks in Excel first):
 
 import io
 import json
+import os
 import re
 import time
 import unicodedata
@@ -81,7 +82,7 @@ OVERPASS_URLS = [OVERPASS, "https://overpass.private.coffee/api/interpreter"]   
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 UA = {"User-Agent": "Temple FIRM community outreach planner (firm@temple.edu)"}
 # type = the standard categories; type_detail = what the FIRM list, OpenStreetMap or the IRS called it
-PUBLISH_COLS = ["name", "type", "type_detail", "categories", "activities", "address", "zip", "phone", "email",
+PUBLISH_COLS = ["name", "type", "type_detail", "categories", "activities", "address", "address_source", "zip", "phone", "email",
                 "website", "contact_name", "contact_title", "source", "sources", "ein", "irs_type", "irs_activity",
                 "irs_last_filed", "irs_status", "verified", "google_place_id"]
 STALE_YEARS = 2     # OpenStreetMap finds not touched for this long are flagged in the workbooks
@@ -709,10 +710,109 @@ def page_text(html):
     return re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", html)).lower()
 
 
+# Website health: links in OpenStreetMap and the FIRM list go stale. Expired domains get bought and
+# turned into gambling / spam sites, so a link is only published when it still leads to the organization.
+BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Temple FIRM community outreach planner link check"}
+PARKED = re.compile(r"domain (is |may be )?for sale|buy this domain|this domain (name )?(has expired|is parked)|parked (free|domain)|"
+                    r"hugedomains|sedo\.com|afternic|domain expired|website expired|renew (this|your) domain", re.I)
+SPAM = re.compile(r"\b(casino|slot gacor|slot88|judi|togel|betting|poker online|viagra|cialis|escorts?|payday loans?|"
+                  r"replica watches|mostbet)\b", re.I)             # whole words: 'prejudice' is not 'judi'
+BOT_CHECK = re.compile(r"just a moment|verifying|attention required|client challenge|checking your browser|access denied", re.I)
+
+
+def fetch_health(url):
+    """What a browser gets at url: status, final address after redirects, page title, warning signs.
+    Tried twice (a slow site gets a second, longer chance)."""
+    err = ""
+    for timeout in (15, 30):
+        try:
+            r = requests.get(url, headers=BROWSER_UA, timeout=timeout, allow_redirects=True)
+            break
+        except requests.exceptions.SSLError:
+            return {"error": "security certificate error"}
+        except requests.RequestException as e:
+            err = type(e).__name__
+    else:
+        return {"error": f"does not load ({err})"}
+    title = (re.search(r"(?is)<title[^>]*>(.*?)</title>", r.text[:200_000]) or [None, ""])[1]
+    title = re.sub(r"\s+", " ", title).strip()[:120]
+    text = page_text(r.text[:300_000])
+    head = f"{title} {text[:4000]}"
+    flags = [f for f, pat in (("parked", PARKED), ("spam", SPAM)) if pat.search(head)]
+    if r.status_code < 400 and len(text.strip()) < 200:
+        flags.append("empty")
+    return {"status": r.status_code, "final_url": r.url, "title": title, "flags": flags}
+
+
+def site_root(url):
+    u = urlparse(url)
+    return f"{u.scheme}://{u.netloc}/"
+
+
+def domain(url):
+    return urlparse(url if re.match(r"^https?://", url) else "https://" + url).netloc.lower().removeprefix("www.")
+
+
+def same_organization_site(d0, d1, name, title):
+    """A redirect to another domain is fine when it is clearly the same organization's new site."""
+    c0, c1 = d0.split(".")[0], d1.split(".")[0]
+    if c0 in c1 or c1 in c0 or len(os.path.commonprefix([c0, c1])) >= 5:
+        return True
+    words = [w for w in strong(name_tokens(name)) if len(w) >= 4]
+    return any(w in c1 or w in title.lower() for w in words)
+
+
+def website_verdict(url, name, res):
+    """(website_status, the address to publish or '' when the link should not be shown)."""
+    url = str(url).strip()
+    if not re.match(r"^(https?://)?[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?$", url):
+        return "not a web address", ""
+    h = (res or {}).get("health")
+    if not h:
+        return "not checked", url
+
+    def judge(h, link):
+        if "error" in h:
+            return h["error"], ""
+        if "spam" in h["flags"]:
+            if domain(h["final_url"]) == domain(link):
+                return "site appears hacked (spam / gambling links on the page)", ""
+            return f"leads to a spam / gambling site ({domain(h['final_url'])})", ""
+        if "parked" in h["flags"]:
+            return "domain expired or for sale", ""
+        st = h["status"]
+        if st == 403 or (st in (429, 503, 511) and BOT_CHECK.search(h["title"])):
+            return "ok (the site blocks automated checks)", link
+        if st >= 400:
+            return f"broken (HTTP {st})", ""
+        d0, d1 = domain(link), domain(h["final_url"])
+        if d1 != d0 and not same_organization_site(d0, d1, name, h["title"]):
+            return f"redirects to an unrelated site ({d1})", ""
+        if d1 != d0:
+            return f"ok (moved to {d1})", h["final_url"]
+        return ("ok (page is almost empty)" if "empty" in h["flags"] else "ok"), link
+
+    full = url if re.match(r"^https?://", url) else "https://" + url
+    verdict, pub = judge(h, full)
+    if not pub and h.get("root"):
+        v2, pub2 = judge(h["root"], site_root(full))
+        if pub2:
+            return f"ok (home page; the link itself: {verdict})", pub2
+    return verdict, pub
+
+
+def website_ok(res):
+    h = (res or {}).get("health") or {}
+    return "error" not in h and h.get("status", 0) < 400 and not {"spam", "parked"} & set(h.get("flags", []))
+
+
 def check_website(url):
-    """Community programs mentioned on an organization's home page and up to 3 linked program pages."""
+    """Health of the link, then community programs on the home page and up to 3 linked program pages."""
     if not re.match(r"^https?://", url):
         url = "https://" + url
+    health = fetch_health(url)
+    if ("error" in health or health.get("status", 0) >= 400) and urlparse(url).path.strip("/"):
+        health["root"] = fetch_health(site_root(url))      # a dead deep link: does the home page still work?
     found, pages = set(), 0
     try:
         base = urlparse(url)
@@ -742,16 +842,18 @@ def check_website(url):
                         todo.append(full)
                 todo = todo[:4]
         return {"checked": f"{pd.Timestamp.today():%Y-%m-%d}", "ok": pages > 0,
-                "activities": sorted(found, key=list(ACTIVITY_CAT).index)}
+                "activities": sorted(found, key=list(ACTIVITY_CAT).index), "health": health}
     except Exception as err:                                    # any bad site just counts as not checked
-        return {"checked": f"{pd.Timestamp.today():%Y-%m-%d}", "ok": False, "activities": [], "error": str(err)[:120]}
+        return {"checked": f"{pd.Timestamp.today():%Y-%m-%d}", "ok": False, "activities": [], "error": str(err)[:120],
+                "health": health}
 
 
 def website_activities(urls):
-    """url -> check result, from website_checks.json; sites not checked in WEB_RECHECK_DAYS are checked again."""
+    """url -> check result, from website_checks.json; sites not checked in WEB_RECHECK_DAYS are checked again,
+    and a site that failed its health check is checked again on every run."""
     cache = json.loads(WEB_CHECKS.read_text()) if WEB_CHECKS.exists() else {}
     today = pd.Timestamp.today()
-    due = [u for u in dict.fromkeys(urls) if u and (u not in cache or
+    due = [u for u in dict.fromkeys(urls) if u and (u not in cache or "health" not in cache[u] or not website_ok(cache[u]) or
                                                      (today - pd.Timestamp(cache[u]["checked"])).days > WEB_RECHECK_DAYS)]
     if due:
         print(f"  checking {len(due)} websites for community programs (cached in {WEB_CHECKS.name}) ...")
@@ -841,8 +943,8 @@ EDITABLE = ["name", "type", "type_detail", "address", "zip", "phone", "email", "
             "contact_name", "contact_title", "lat", "lon"]
 HAND = ["decision", "checked", "notes"]                 # only ever filled in by a person
 REVIEW_COLS = ["needs_check", "decision", "checked", "notes", "name", "type", "type_detail",
-               "address", "zip", "phone", "email", "website", "contact_name", "contact_title", "result",
-               "source", "sources", "source_note", "ein", "irs_status", "irs_address", "irs_address_type",
+               "address", "zip", "phone", "email", "website", "website_status", "contact_name", "contact_title", "result",
+               "address_source", "source", "sources", "source_note", "ein", "irs_status", "irs_address", "irs_address_type",
                "activities", "osm_updated", "located_by", "lat", "lon", "id"]
 
 
@@ -919,6 +1021,8 @@ def apply_edits(review, edits):
             review.at[i, "type"] = review.at[i, "categories"].replace(";", "; ")
         if (i, "address") in edited or (i, "lat") in edited:
             review.at[i, "site_from_person"] = True
+        if (i, "address") in edited and "address_source" in review:
+            review.at[i, "address_source"] = ""             # a person's address, not the filled-in one
         d = str(review.at[i, "decision"]).strip().lower()
         if d == "remove":
             review.at[i, "result"] = "left out: removed in the review"
@@ -951,6 +1055,12 @@ def needs_check(r):
         why.append(f"{str(r['irs_status']).lower()}")
     if str(r["address_check"]).startswith("different"):
         why.append("IRS and map addresses differ")
+    ws = str(r.get("website_status", ""))
+    if r["website"] and ws and not ws.startswith("ok") and ws != "not checked":
+        why.append(f"website {ws} - link hidden; find the current site and type it into {REVIEW_XLSX.name}")
+    far = re.search(r"(\d+) m away", str(r.get("address_source", "")))
+    if far and int(far[1]) > 30:
+        why.append(f"address filled from the nearest City parcel {far[1]} m away - confirm it")
     if r["source"] == "OpenStreetMap" and r["result"] == "found (new)":
         upd = str(r["osm_updated"] or "")
         if not re.match(r"\d{4}-\d{2}-\d{2}", upd):
@@ -1022,8 +1132,8 @@ def write_review(review, generated, edited):
 VERIFY = ["status", "verified_by", "verified_date", "notes"]
 STATUSES = ["Verified", "Needs update", "Moved", "Closed", "Doesn't exist", "Not a CBO"]
 CBO_SHEET = ["status", "verified_by", "verified_date", "notes", "name", "zip", "priority_zip", "on_map", "map_status",
-             "type", "activities", "address", "irs_address", "irs_address_type", "address_check", "google_maps", "phone",
-             "email", "website", "contact_name", "contact_title", "source_note", "on_contact_list", "in_osm", "osm_link",
+             "type", "activities", "address", "address_source", "irs_address", "irs_address_type", "address_check", "google_maps", "phone",
+             "email", "website", "website_status", "contact_name", "contact_title", "source_note", "on_contact_list", "in_osm", "osm_link",
              "in_irs", "ein", "irs_name", "irs_type", "irs_activity", "irs_last_filed", "irs_status", "propublica",
              "needs_check", "lat", "lon", "id"]
 RCO_SHEET = ["status", "verified_by", "verified_date", "notes", "name", "zip", "zips", "priority_zips", "org_type", "address",
@@ -1200,6 +1310,32 @@ def osm_link(located_by):
     return f"https://www.openstreetmap.org/{m[1]}/{m[2]}" if m else ""
 
 
+FILL_MAX_FT = 197      # 60 m: the nearest City parcel point must be this close to fill in a missing address
+
+
+def fill_addresses(review):
+    """Places drawn in OpenStreetMap without an address get the address of the nearest City property
+    (OPA parcel point, within 60 m). address_source says so; a person's correction in cbos_edits.xlsx wins."""
+    review["address_source"] = ""
+    need = review[(review["address"].str.strip() == "") & review["lon"].notna()]
+    if need.empty or not OPA_CSV.exists():
+        return review
+    opa = pd.read_csv(OPA_CSV, usecols=["location", "zip_code", "shape"], dtype=str).fillna("")
+    xy = opa["shape"].str.extract(r"POINT\(([-\d.]+) ([-\d.]+)\)").astype(float)
+    ok = xy[0].notna() & (opa["location"].str.strip() != "")
+    parcels = gpd.GeoDataFrame(opa.loc[ok, ["location", "zip_code"]],
+                               geometry=gpd.points_from_xy(xy.loc[ok, 0], xy.loc[ok, 1]), crs=2272)
+    pts = gpd.GeoDataFrame(index=need.index, geometry=gpd.points_from_xy(need["lon"], need["lat"]), crs=4326).to_crs(2272)
+    near = gpd.sjoin_nearest(pts, parcels, how="inner", max_distance=FILL_MAX_FT, distance_col="dist")
+    near = near[~near.index.duplicated()]
+    for i, r in near.iterrows():
+        z = str(r["zip_code"])[:5] or review.at[i, "zip"]
+        review.at[i, "address"] = f"{nice(r['location'])}, Philadelphia, PA {z}".strip()
+        review.at[i, "address_source"] = f"City property records (nearest parcel, {r['dist'] * 0.3048:.0f} m away)"
+    print(f"  addresses filled from City property records: {len(near)} of {len(need)} places without one")
+    return review
+
+
 def build(listed, found, irs, revoked, zips):
     """One row per organization: the FIRM list, OpenStreetMap finds and IRS-only nonprofits, with IRS columns."""
     review = pd.concat([listed, found], ignore_index=True)
@@ -1210,6 +1346,7 @@ def build(listed, found, irs, revoked, zips):
     review["worship"] = review["worship"].fillna(False).astype(bool)
     review = review.fillna({c: "" for c in ["name", "type", "osm_updated", "source", "result", "dup_of", "google_place_id",
                                             "address", "zip", "phone", "email", "website", "contact_name", "contact_title"]})
+    review = fill_addresses(review)
     review["on_contact_list"] = review["source"].eq("FIRM list").map({True: "yes", False: ""})
     review["in_osm"] = review["source"].eq("OpenStreetMap").map({True: "yes", False: ""})
     review["osm_link"] = review["located_by"].map(osm_link)
@@ -1297,9 +1434,10 @@ def put_irs(review, i, r, score):
 def results(review, web):
     """Activities from websites, categories, and on-map / candidate for each row (before a person's edits)."""
     acts = []
-    for w in review["website"]:
+    for n, w in zip(review["name"], review["website"]):
         res = web.get(w) if w else None
-        acts.append("; ".join(res["activities"]) if res else "")
+        pub = website_verdict(w, n, res)[1] if w else ""
+        acts.append("; ".join(res["activities"]) if res and pub else "")   # nothing from a dead or hijacked site
     review["activities"] = acts
     review["website_checked"] = [("ok" if web[w]["ok"] else "not reachable") if w and w in web else "" for w in review["website"]]
     review["type_detail"] = review["type"]           # what the FIRM list / OpenStreetMap / IRS called it
@@ -1388,13 +1526,17 @@ def main():
     review = build(listed, found, irs, revoked, zips)
     sites = review[(review["website"] != "") & ~review["result"].str.startswith("left out") &
                    ~review["result"].str.startswith("already")]
-    web = website_activities(list(sites["website"]))
+    # websites typed into cbos_edits.xlsx are checked too
+    web = website_activities(list(sites["website"]) + [e["website"] for e in edits.values() if e.get("website")])
     review = results(review, web)
     for c in HAND:
         review[c] = ""
     generated = review.copy()
     review, edited = apply_edits(review, edits)
     review = apply_verification(review, state)
+    verdicts = [website_verdict(w, n, web.get(w)) if w else ("", "") for n, w in zip(review["name"], review["website"])]
+    review["website_status"] = [v for v, _ in verdicts]
+    review["website_published"] = [p for _, p in verdicts]     # '' = the link is not shown on the map or in the CSV
     review["sources"] = [", ".join(n for n, f in (("FIRM list", r["on_contact_list"]), ("OpenStreetMap", r["in_osm"]),
                                                   ("IRS", r["in_irs"])) if f) for _, r in review.iterrows()]
     review["source_note"] = review.apply(source_note, axis=1)
@@ -1407,8 +1549,11 @@ def main():
     write_review(review, generated, edited)
     print(f"Review edits: {len(edits)} rows carried forward, {len(edited)} edited cells")
 
-    pub = review[review["on_map"] == "yes"]
+    pub = review[review["on_map"] == "yes"].assign(website=lambda d: d["website_published"])
     gdf = gpd.GeoDataFrame(pub.reindex(columns=PUBLISH_COLS).fillna(""), geometry=gpd.points_from_xy(pub["lon"], pub["lat"]), crs=4326)
+    bad = review[(review["on_map"] == "yes") & (review["website"] != "") & (review["website_published"] == "")]
+    print(f"websites: {int((pub['website'] != '').sum())} published; {len(bad)} links left off (dead or no longer the "
+          f"organization's): {bad['website_status'].str.replace(r' \(.*', '', regex=True).value_counts().to_dict()}")
     gdf.to_file(WEB_DATA / "cbos.geojson", driver="GeoJSON", COORDINATE_PRECISION=6)
     rco_all, rco_touch = rcos(zips)
     rco_touch.drop(columns=["id", "zips", "priority_zips"]).to_file(WEB_DATA / "rcos.geojson", driver="GeoJSON",

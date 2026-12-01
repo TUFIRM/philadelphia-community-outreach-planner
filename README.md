@@ -355,6 +355,22 @@ can tell your entries apart). To add an organization that isn't there at all, ad
 FIRM list, `data\raw\north_philly_cbos_contacts.csv`. Keep a copy of both workbooks if you put
 a lot of work into them: they are outside git.
 
+Two more things script 09 does on every run:
+
+- **Missing addresses:** a place drawn in OpenStreetMap without an address gets the address of
+  the nearest City property (OPA parcel, within 60 m). `address_source` says so, the popup
+  marks it "(address from City property records)", and the *to check* sheet asks someone to
+  confirm it when the parcel was more than 30 m away. Typing an address into `cbos_edits.xlsx`
+  replaces it.
+- **Website health:** links in OpenStreetMap and the FIRM list go stale, and expired domains get
+  bought and turned into gambling or spam sites. Each website is opened like a browser would:
+  a link that no longer loads, has a certificate error, is a parked/expired domain, redirects to
+  an unrelated site or shows spam is **left off the map and the CSV**; a dead deep link falls
+  back to the site's home page; a move to the organization's own new domain uses the new
+  address. `website_status` in both workbooks says what was found, and the *to check* sheet
+  lists each hidden link so someone can find the current site and type it into
+  `cbos_edits.xlsx`. Failed sites are checked again on every run.
+
 Script 09 downloads the IRS files into `data\raw\irs\` again when they are over 25 days old,
 and keeps each website's check in `website_checks.json` for a year (the first run checks
 every website, which takes a while; later runs only the new or expired ones).

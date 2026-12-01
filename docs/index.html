@@ -632,7 +632,7 @@ function cboGoTo(i) {
 function downloadCbos() {
   const e = state.layers.cbos;
   if (!e || !e.fc) return;
-  const cols = ['name', 'type', 'activities', 'address', 'zip', 'phone', 'email', 'website', 'contact_name', 'contact_title',
+  const cols = ['name', 'type', 'activities', 'address', 'address_source', 'zip', 'phone', 'email', 'website', 'contact_name', 'contact_title',
     'sources', 'ein', 'irs_type', 'irs_activity', 'irs_last_filed', 'irs_status', 'verified'];
   const rows = e.fc.features.filter(f => f._cboOk !== false && !(e.hidden && e.hidden.has(f)));
   const q = v => { const x = String(v ?? ''); return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
@@ -670,7 +670,7 @@ function orgContactHtml(p, kind) {
       : tidy(p.type_detail || p.type) && grey(esc(tidy(p.type_detail || p.type))),
     cats.length && cats.map(c => `<span style="white-space:nowrap"><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${CBO_COLOR[c]};margin-right:3px"></i>${esc(c)}</span>`).join(' &nbsp;'),
     kind === 'cbo' && tidy(p.activities) && `Programs: ${esc(tidy(p.activities).split(/;\s*/).join(' · '))}`,
-    tidy(p.address) && esc(tidy(p.address)),
+    tidy(p.address) && esc(tidy(p.address)) + (tidy(p.address_source) ? ` ${grey('(address from City property records)')}` : ''),
     tidy(p.meeting_location) && `Meets at: ${esc(tidy(p.meeting_location))}`,
     kind === 'rco' ? person(p.contact_name, p.phone, p.email, 'Primary contact')
       : tidy(p.contact_name) && `Contact: ${esc(tidy(p.contact_name))}${tidy(p.contact_title) ? `, ${esc(tidy(p.contact_title))}` : ''}`,
